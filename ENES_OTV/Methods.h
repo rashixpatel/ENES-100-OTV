@@ -66,4 +66,86 @@ void probeAndSense() {
     winchMotor.motorSetPow(0.0);
 }
 
+void navigateObstacle1()
+{
+    // Back up from the pylon
+    if (!navigation.goToXY(.5, 1))
+        return;
+
+    // Rotate 90 degrees
+    if (!navigation.setHeading(PI / 2))
+        return;
+
+    // Move to center of leftmost obstacle
+    if (!navigation.goToXY(1.2, .3))
+        return;
+
+    if (ultrasonic.getDistanceCm() < 0)
+        return;
+
+    // Move to center of second obstacle
+    if (!navigation.goToXY(1.2, 1))
+        return;
+
+    if (ultrasonic.getDistanceCm() < 0)
+        return;
+
+    // Move to center of third obstacle
+    if (!navigation.goToXY(1.2, 1.7))
+        return;
+}
+
+void navigateObstacle2()
+{
+    float startY = getCurrentY();
+
+    if (!navigation.goToXY(1.9, startY))
+        return;
+
+    // Starting closer to the bottom: move left to right
+    if (startY < 1.0)
+    {
+        if (!navigation.goToXY(1.9, 0.3))
+            return;
+
+        if (ultrasonic.getDistanceCm() < 0)
+            return;
+
+        if (!navigation.goToXY(1.9, 1.0))
+            return;
+
+        if (ultrasonic.getDistanceCm() < 0)
+            return;
+
+        if (!navigation.goToXY(1.9, 1.7))
+            return;
+    }
+    // Starting closer to the top: move right to left
+    else
+    {
+        if (!navigation.goToXY(1.9, 1.7))
+            return;
+
+        if (ultrasonic.getDistanceCm() < 0)
+            return;
+
+        if (!navigation.goToXY(1.9, 1.0))
+            return;
+
+        if (ultrasonic.getDistanceCm() < 0)
+            return;
+
+        if (!navigation.goToXY(1.9, 0.3))
+            return;
+    }
+}
+
+void navigateToEnd()
+{
+  if (!navigation.goToXY(3,1.5))
+    return;
+  if (!navigation.goToXY(3.8, 1.5))
+    return;
+}
+
 #endif
