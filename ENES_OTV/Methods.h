@@ -19,21 +19,40 @@ DutyCycle dutySensor(OUTPUT_PIN1);
 Motor winchMotor(ENA_PIN3, IN1_PIN3, IN2_PIN3);
 
 
-void alignMission(MecanumDrive &drive) {
-    float currentTheta = getCurrentTheta();
+void alignMission(MecanumDrive &drive, float &targetX, float &targetY, unsigned long timeoutMs = 15000) {
+  float currentY = getCurrentY();
+  float targetTheta = 0.0f;
+  targetX = 0.55f;
 
-    while (fabsf(currentTheta) > 0.1f) {
-        if (currentTheta < 0) {
-            drive.move(0, 0, 0.3);
-        } else {
-            drive.move(0, 0, -0.3);
-        }
+  if (currentY < 1.0f) {
+    // At bottom so face top 
+    Enes100.println("bottom");
+    targetY = 1.45f;
+    targetTheta = 1.5707963f; // +PI/2 
+  } else {
+    // At top so face bottom 
+    Enes100.println("top");
+    targetY = 0.55f;
+    targetTheta = -1.5707963f; // -PI/2 
+  }
 
-        currentTheta = getCurrentTheta();
-        delay(50);
+  unsigned long startTime = millis();
+  float currentTheta = getCurrentTheta();
+  float angleError = targetTheta - currentTheta;
+
+  while (fabsf(angleError) > 0.1f && (millis() - startTime) < timeoutMs) {
+    if (angleError > 0.0f) {
+      drive.move(0.0f, 0.0f, 0.3f);
+    } else {
+      drive.move(0.0f, 0.0f, -0.3f);
     }
 
-    drive.stop();
+    delay(50);
+    currentTheta = getCurrentTheta();
+    angleError = targetTheta - currentTheta;
+  }
+
+  drive.stop();
 }
 
 
