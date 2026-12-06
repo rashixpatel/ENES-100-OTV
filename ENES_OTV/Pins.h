@@ -54,8 +54,8 @@ const int OUTPUT_PIN1 = 46;
 // ========================================
 
 // Ultrasonic 1
-const int TRIG_PIN1 = A9;
-const int ECHO_PIN1 = A8;
+//const int TRIG_PIN1 = A9;
+//const int ECHO_PIN1 = A8;
 
 // Ultrasonic 2
 const int TRIG_PIN2 = A7;

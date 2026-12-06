@@ -19,21 +19,16 @@ DutyCycle dutySensor(OUTPUT_PIN1);
 Motor winchMotor(ENA_PIN3, IN1_PIN3, IN2_PIN3);
 
 
-void alignMission(MecanumDrive &drive, float &targetX, float &targetY, unsigned long timeoutMs = 15000) {
+void alignMission(MecanumDrive &drive, unsigned long timeoutMs = 15000) {
   float currentY = getCurrentY();
   float targetTheta = 0.0f;
-  targetX = 0.55f;
 
   if (currentY < 1.0f) {
-    // At bottom so face top 
     Enes100.println("bottom");
-    targetY = 1.45f;
-    targetTheta = 1.5707963f; // +PI/2 
+    targetTheta = 1.5707963f; // +PI/2 (facing toward top)
   } else {
-    // At top so face bottom 
     Enes100.println("top");
-    targetY = 0.55f;
-    targetTheta = -1.5707963f; // -PI/2 
+    targetTheta = -1.5707963f; // -PI/2 (facing toward bottom)
   }
 
   unsigned long startTime = millis();
@@ -100,7 +95,7 @@ void probeAndSense() {
     winchMotor.motorSetPow(-0.5);
     delay(5000);
 
-    winchMotor.motorSetPow(0.0);
+    winchMotor.motorSetPow(0.5);
 }
 
 

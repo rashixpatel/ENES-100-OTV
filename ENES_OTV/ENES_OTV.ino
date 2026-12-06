@@ -11,9 +11,11 @@ Motor frontRight(ENB_PIN1, IN3_PIN1, IN4_PIN1, true);
 Motor backLeft(ENA_PIN2, IN1_PIN2, IN2_PIN2, true);
 Motor backRight(ENB_PIN2, IN3_PIN2, IN4_PIN2, true);
 
+LimitSwitch limitSwitch(NO_PIN1, true);
+Ultrasonic ultrasonic(TRIG_PIN2, ECHO_PIN2);
 
 MecanumDrive drive(frontLeft, frontRight, backLeft, backRight);
-Navigation nav(drive);
+Navigation navigation(drive);
 
 
 // Define the single global HallEffect object here
@@ -32,7 +34,16 @@ void setup() {
   hall.begin();
   dutySensor.begin();
   winchMotor.begin();
+  limitSwitch.begin();
+  ultrasonic.begin();
   beginVision();
+
+  alignMission(drive);
+  reachMission(drive, limitSwitch);
+  probeAndSense();
+  navigateObstacle1();
+  navigateObstacle2();
+  navigateToEnd();
 
 
   
@@ -40,7 +51,6 @@ void setup() {
 
 
 void loop() {
-  drive.move(0.0f, 0.5f, 0.0f);
-  delay(3000);
+  drive.stop();
 }
 
