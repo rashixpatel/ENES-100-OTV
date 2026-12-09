@@ -6,121 +6,79 @@
 #include "Drive.h"
 #include "Vision.h"
 
-const unsigned long VISION_DELAY = 250;
-const float HEADING_TOLERANCE = 0.06;
-const int HEADING_STABLE_COUNT = 3;
-const float TURN_POWER = 0.35;
-const int MIN_TURN_PULSE = 30;
-const int MAX_TURN_PULSE = 250;
-const float POSITION_TOLERANCE = 0.08;
-const float DRIVE_POWER = 0.35;
-
 class Navigation {
 private:
-    MecanumDrive& drive;
+  MecanumDrive &drive;
 
-    float angleError(float target, float current) {
-        float error = target - current;
-        // Fixed 2.0PI -> 2.0f * PI
-        while (error > PI) error -= 2.0f * PI;
-        while (error < -PI) error += 2.0f * PI;
-        return error;
-    }
-
-    void stop() {
-        drive.stop();
-    }
+  float wrapAngle(float error) {
+    while (error > PI) error -= 2.0f * PI;
+    while (error < -PI) error += 2.0f * PI;
+    return error;
+  }
 
 public:
-    Navigation(MecanumDrive& driveSystem)
-        : drive(driveSystem) {}
+  Navigation(MecanumDrive &driveSystem)
+    : drive(driveSystem) {}
 
-    bool setHeading(float targetTheta, unsigned long timeout = 15000) {
-        unsigned long startTime = millis();
-        int stableCount = 0;
+  void stop() {
+    drive.stop();
+  }
 
-        // Fixed millis()startTime -> millis() - startTime
-        while ((millis() - startTime) < timeout) {
-            float currentTheta = getCurrentTheta();
-            float error = angleError(targetTheta, currentTheta);
+  // Step 1: Turn in place to face a specific angle (radians)
+  bool setHeading(float targetTheta, unsigned long timeout = 10000) {
+    unsigned long startTime = millis();
 
-            if (fabsf(error) < HEADING_TOLERANCE) {
-                stop();
-                stableCount++;
-                if (stableCount >= HEADING_STABLE_COUNT) {
-                    return true;
-                }
-                delay(VISION_DELAY);
-                continue;
-            }
+    while ((millis() - startTime) < timeout) {
+      float error = wrapAngle(targetTheta - getCurrentTheta());
 
-            stableCount = 0;
-
-            // Fixed missing multiplication operator (*)
-            int pulseDuration = constrain(
-                (int)(fabsf(error) * 250.0f),
-                MIN_TURN_PULSE,
-                MAX_TURN_PULSE
-            );
-
-            float turn = (error > 0) ? TURN_POWER : -TURN_POWER;
-
-            drive.move(0, 0, turn);
-            delay(pulseDuration);
-            stop();
-            delay(VISION_DELAY);
-        }
-
+      if (fabsf(error) < 0.12f) { // Within ~7 degrees
         stop();
-        return false;
+        return true;
+      }
+
+      // Turn slowly so we don't overshoot
+      float turnSpeed = (error > 0.0f) ? 0.22f : -0.22f;
+      drive.move(0.0f, 0.0f, turnSpeed);
+      delay(40);
     }
 
-    bool goToXY(float targetX, float targetY, unsigned long timeout = 30000) {
-        unsigned long startTime = millis();
-        float targetTheta = getCurrentTheta();
+    stop();
+    return false;
+  }
 
-        // Fixed millis()startTime -> millis() - startTime
-        while ((millis() - startTime) < timeout) {
-            float currentX = getCurrentX();
-            float currentY = getCurrentY();
+  // Step 2: Face the target point, then drive straight to it
+  bool goToXY(float targetX, float targetY, unsigned long timeout = 20000) {
+    float dx = targetX - getCurrentX();
+    float dy = targetY - getCurrentY();
 
-            float dx = targetX - currentX;
-            float dy = targetY - currentY;
-            float distance = sqrtf(dx * dx + dy * dy);
+    // First, turn to face the destination
+    float angleToTarget = atan2f(dy, dx);
+    setHeading(angleToTarget, 8000);
 
-            if (distance < POSITION_TOLERANCE) {
-                stop();
-                return true;
-            }
+    // Next, drive straight forward until we arrive
+    unsigned long startTime = millis();
+    while ((millis() - startTime) < timeout) {
+      dx = targetX - getCurrentX();
+      dy = targetY - getCurrentY();
+      float distance = sqrtf(dx * dx + dy * dy);
 
-            float worldX = dx / distance;
-            float worldY = dy / distance;
-            float theta = getCurrentTheta();
-
-            float robotX = worldX * cosf(theta) + worldY * sinf(theta);
-            float robotY = -worldX * sinf(theta) + worldY * cosf(theta);
-
-            float headingError = angleError(targetTheta, theta);
-            float turnPower = constrain(headingError * 0.8f, -0.20f, 0.20f);
-
-            if (fabsf(headingError) > HEADING_TOLERANCE && fabsf(turnPower) < 0.08f) {
-                turnPower = (headingError > 0) ? 0.08f : -0.08f;
-            }
-
-            float driveX = robotX * DRIVE_POWER;
-            float driveY = robotY * DRIVE_POWER;
-
-            drive.move(driveX, driveY, turnPower);
-            delay(VISION_DELAY);
-        }
-
+      if (distance < 0.12f) { // Within 12 cm
         stop();
-        return false;
+        return true;
+      }
+
+      // Gentle steering correction while driving forward
+      float headingError = wrapAngle(atan2f(dy, dx) - getCurrentTheta());
+      float steer = constrain(headingError * 0.4f, -0.15f, 0.15f);
+
+      // Assumes drive.move(strafeX, forwardY, turnZ)
+      drive.move(0.0f, 0.30f, steer);
+      delay(40);
     }
 
-    void halt() {
-        stop();
-    }
+    stop();
+    return false;
+  }
 };
 
 #endif

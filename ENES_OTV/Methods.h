@@ -1,189 +1,254 @@
-
-#ifndef MISSION_H
-#define MISSION_H
+#ifndef METHODS_H
+#define METHODS_H
 
 #include <Arduino.h>
+#include <math.h>
 #include "Pins.h"
 #include "Drive.h"
 #include "Navigation.h"
 #include "Sensors.h"
 #include "Vision.h"
 
-// Objects declared in main .ino file
+// Objects defined in ENES_OTV.ino
 extern Navigation navigation;
 extern Ultrasonic ultrasonic;
 extern HallEffect hall;
+extern MecanumDrive drive;
 
 // Mission-specific objects
 DutyCycle dutySensor(OUTPUT_PIN1);
 Motor winchMotor(ENA_PIN3, IN1_PIN3, IN2_PIN3);
 
+float wrapAngleError(float error) {
+  const float PI_F = 3.14159265f;
+  const float TWO_PI_F = 6.2831853f;
+
+  while (error > PI_F) {
+    error -= TWO_PI_F;
+  }
+  while (error < -PI_F) {
+    error += TWO_PI_F;
+  }
+  return error;
+}
+
+// Turns in place to targetTheta using proportional speed + minimum breakaway floor
+void turnToAngle(MecanumDrive &drive, float targetTheta, unsigned long timeoutMs = 12000) {
+  const float threshold = 0.12f;
+  unsigned long startTime = millis();
+  unsigned long lastPrint = 0;
+
+  while ((millis() - startTime) < timeoutMs) {
+    float currentTheta = getCurrentTheta();
+    float errorTheta = wrapAngleError(targetTheta - currentTheta);
+
+    if (fabsf(errorTheta) < threshold) {
+      break;
+    }
+
+    // Gentler gain + lower floor to reduce overshoot/hunting
+    float turnCmd = constrain(errorTheta * 0.28f, -0.32f, 0.32f);
+    if (turnCmd > 0.0f && turnCmd < 0.14f) turnCmd = 0.14f;
+    if (turnCmd < 0.0f && turnCmd > -0.14f) turnCmd = -0.14f;
+
+    drive.move(0.0f, 0.0f, turnCmd);
+
+    if (millis() - lastPrint >= 200) {
+      lastPrint = millis();
+      Serial.print("theta=");
+      Serial.print(currentTheta, 2);
+      Serial.print(" target=");
+      Serial.print(targetTheta, 2);
+      Serial.print(" err=");
+      Serial.print(errorTheta, 2);
+      Serial.print(" cmd=");
+      Serial.println(turnCmd, 2);
+    }
+
+    delay(25);
+  }
+
+  drive.stop();
+  delay(150);
+}
 
 void alignMission(MecanumDrive &drive, unsigned long timeoutMs = 15000) {
   float currentY = getCurrentY();
-  float targetTheta = 0.0f;
+  unsigned long visionWaitStart = millis();
 
-  if (currentY < 1.0f) {
-    Enes100.println("bottom");
-    targetTheta = 1.5707963f; // +PI/2 (facing toward top)
-  } else {
-    Enes100.println("top");
-    targetTheta = -1.5707963f; // -PI/2 (facing toward bottom)
+  while (fabsf(currentY) < 0.001f && (millis() - visionWaitStart) < 1500) {
+    delay(100);
+    currentY = getCurrentY();
   }
 
-  unsigned long startTime = millis();
-  float currentTheta = getCurrentTheta();
-  float angleError = targetTheta - currentTheta;
+  float targetTheta = 0.0f;
+  if (currentY < 1.0f) {
+    Enes100.println("bottom");
+    targetTheta = -1.5707963f; // Face +Y (up toward top)
+  } else {
+    Enes100.println("top");
+    targetTheta = 1.5707963f; // Face -Y (down toward bottom)
+  }
 
-  while (fabsf(angleError) > 0.1f && (millis() - startTime) < timeoutMs) {
-    if (angleError > 0.0f) {
-      drive.move(0.0f, 0.0f, 0.3f);
+  turnToAngle(drive, targetTheta, timeoutMs);
+}
+
+void reachMission(MecanumDrive &drive, LimitSwitch &limitswitch, unsigned long timeoutMs = 15000) {
+
+  while (!limitswitch.pressed()) {
+    drive.move(0.0f, 0.4f, 0.0f);
+    delay(20);
+  }
+
+  drive.stop();
+  delay(1000);
+}
+
+void probeAndSense() {
+  // Lower probe
+  winchMotor.motorSetPow(-0.5f);
+
+  unsigned long startTime = millis();
+  while ((millis() - startTime) < 5000) {
+    if (hall.detected()) {
+      Serial.println("Magnetism detected");
     } else {
-      drive.move(0.0f, 0.0f, -0.3f);
+      Serial.println("No magnetism detected");
     }
 
+    float duty = dutySensor.getDutyCycle();
+    if (duty >= 0.0f) {
+      Serial.print("Duty Cycle: ");
+      Serial.print(duty);
+      Serial.println("%");
+    } else {
+      Serial.println("No signal detected");
+    }
+
+    delay(1000);
+  }
+
+  // Pause and raise probe back up, then stop motor
+  winchMotor.motorSetPow(0.0f);
+  delay(500);
+
+  winchMotor.motorSetPow(0.7f);
+  delay(6000);
+
+  winchMotor.motorSetPow(0.0f);
+}
+
+// Backs up, drops below (-Y), drives past obstacle width in travelDirection (+1 right, -1 left), then returns to targetY
+void avoidObstacle(MecanumDrive &drive, int travelDirection, float targetY) {
+  drive.stop();
+  Enes100.println("Obstacle detected! Avoiding...");
+  delay(150);
+
+  // 1. Back up while obstacle is within ~15-20 cm
+  unsigned long backupStart = millis();
+  while ((millis() - backupStart) < 1500) {
+    float distCm = ultrasonic.getDistanceCm();
+    if (distCm <= 0.0f || distCm >= 20.0f) break;
+    drive.move(0.0f, -0.25f, 0.0f);
     delay(50);
-    currentTheta = getCurrentTheta();
-    angleError = targetTheta - currentTheta;
+  }
+  drive.stop();
+  delay(150);
+
+  // 2. Step downward (-Y) by ~0.45 m to clear obstacle height
+  turnToAngle(drive, -1.5707963f);
+  float bypassStartY = getCurrentY();
+  unsigned long downStart = millis();
+  while (getCurrentY() > (bypassStartY - 0.45f) && (millis() - downStart) < 6000) {
+    drive.move(0.0f, 0.30f, 0.0f);
+    delay(50);
+  }
+  drive.stop();
+  delay(150);
+
+  // 3. Drive past obstacle (~0.90 m in X) while watching for a second obstacle ahead
+  float bypassTheta = (travelDirection > 0) ? 0.0f : 3.14159265f;
+  turnToAngle(drive, bypassTheta);
+
+  float bypassStartX = getCurrentX();
+  unsigned long acrossStart = millis();
+  while ((millis() - acrossStart) < 10000) {
+    float currentX = getCurrentX();
+    if (travelDirection > 0 && currentX >= (bypassStartX + 0.90f)) break;
+    if (travelDirection < 0 && currentX <= (bypassStartX - 0.90f)) break;
+
+    float distCm = ultrasonic.getDistanceCm();
+    if (distCm > 0.0f && distCm < 18.0f) {
+      turnToAngle(drive, 1.5707963f);
+      drive.move(0.0f, 0.28f, 0.0f);
+      delay(300);
+      drive.stop();
+      turnToAngle(drive, bypassTheta);
+    }
+
+    drive.move(0.0f, 0.30f, 0.0f);
+    delay(50);
+  }
+  drive.stop();
+  delay(150);
+
+  // 4. Return back up to targetY, then re-face travelDirection
+  turnToAngle(drive, 1.5707963f);
+  unsigned long upStart = millis();
+  while (getCurrentY() < (targetY - 0.05f) && (millis() - upStart) < 6000) {
+    drive.move(0.0f, 0.30f, 0.0f);
+    delay(50);
+  }
+  drive.stop();
+  delay(150);
+
+  turnToAngle(drive, bypassTheta);
+}
+
+// Drives horizontally to targetX while holding targetY and triggering avoidObstacle() on close readings
+void driveAlongXWithAvoidance(MecanumDrive &drive, float targetX, float targetY, int travelDirection) {
+  float heading = (travelDirection > 0) ? 0.0f : 3.14159265f;
+  turnToAngle(drive, heading);
+
+  unsigned long startTime = millis();
+  while ((millis() - startTime) < 20000) {
+    float currentX = getCurrentX();
+    if (travelDirection > 0 && currentX >= (targetX - 0.05f)) break;
+    if (travelDirection < 0 && currentX <= (targetX + 0.05f)) break;
+
+    float distCm = ultrasonic.getDistanceCm();
+    if (distCm > 0.0f && distCm < 22.0f) {
+      avoidObstacle(drive, travelDirection, targetY);
+      turnToAngle(drive, heading);
+    }
+
+    float errorY = targetY - getCurrentY();
+    float steer = constrain(errorY * 0.35f, -0.15f, 0.15f);
+    if (travelDirection < 0) steer = -steer;
+
+    drive.move(0.0f, 0.30f, steer);
+    delay(50);
   }
 
   drive.stop();
 }
 
-
-void reachMission(MecanumDrive &drive, LimitSwitch &limitswitch) {
-    unsigned long startTime = millis();
-
-    while (!limitswitch.pressed() &&
-           (millis() - startTime < 15000)) {
-        drive.move(0, 0.5, 0);
-    }
-
-    drive.stop();
-    delay(5000);
-}
-
-
-void probeAndSense() {
-    winchMotor.motorSetPow(0.5f);
-
-    unsigned long startTime = millis();
-
-    while ((millis() - startTime) < 5000) {
-        if (hall.detected()) {
-            Serial.println("Magnetism detected");
-        } else {
-            Serial.println("No magnetism detected");
-        }
-
-        float duty = dutySensor.getDutyCycle();
-
-        if (duty >= 0) {
-            Serial.print("Duty Cycle: ");
-            Serial.print(duty);
-            Serial.println("%");
-        } else {
-            Serial.println("No signal detected");
-        }
-
-        delay(1000);
-    }
-
-    winchMotor.motorSetPow(0.0);
-    delay(500);
-
-    winchMotor.motorSetPow(-0.5);
-    delay(5000);
-
-    winchMotor.motorSetPow(0.5);
-}
-
-
 void navigateObstacle1() {
-
-    // Back up from the pylon
-    if (!navigation.goToXY(0.5, 1))
-        return;
-
-    // Rotate 90 degrees
-    if (!navigation.setHeading(PI / 2))
-        return;
-
-    // Move to center of leftmost obstacle
-    if (!navigation.goToXY(1.2, 0.3))
-        return;
-
-    if (ultrasonic.getDistanceCm() < 0)
-        return;
-
-    // Move to center of second obstacle
-    if (!navigation.goToXY(1.2, 1.0))
-        return;
-
-    if (ultrasonic.getDistanceCm() < 0)
-        return;
-
-    // Move to center of third obstacle
-    if (!navigation.goToXY(1.2, 1.7))
-        return;
+  float currentY = getCurrentY();
+  int dir = (getCurrentX() < 2.0f) ? 1 : -1;
+  driveAlongXWithAvoidance(drive, 1.50f, currentY, dir);
 }
-
 
 void navigateObstacle2() {
-
-    float startY = getCurrentY();
-
-    // Move forward in X direction
-    if (!navigation.goToXY(1.9, startY))
-        return;
-
-    // Starting closer to the bottom
-    if (fabsf(startY - 0.3f) < fabsf(startY - 1.7f)) {
-
-        if (!navigation.goToXY(1.9, 0.3))
-            return;
-
-        if (ultrasonic.getDistanceCm() < 0)
-            return;
-
-        if (!navigation.goToXY(1.9, 1.0))
-            return;
-
-        if (ultrasonic.getDistanceCm() < 0)
-            return;
-
-        if (!navigation.goToXY(1.9, 1.7))
-            return;
-    }
-
-    // Starting closer to the top
-    else {
-
-        if (!navigation.goToXY(1.9, 1.7))
-            return;
-
-        if (ultrasonic.getDistanceCm() < 0)
-            return;
-
-        if (!navigation.goToXY(1.9, 1.0))
-            return;
-
-        if (ultrasonic.getDistanceCm() < 0)
-            return;
-
-        if (!navigation.goToXY(1.9, 0.3))
-            return;
-    }
+  float currentY = getCurrentY();
+  int dir = (getCurrentX() < 2.4f) ? 1 : -1;
+  driveAlongXWithAvoidance(drive, 2.35f, currentY, dir);
 }
 
-
 void navigateToEnd() {
-
-    if (!navigation.goToXY(3.0, 1.5))
-        return;
-
-    if (!navigation.goToXY(3.8, 1.5))
-        return;
+  driveAlongXWithAvoidance(drive, 3.00f, 1.40f, 1);
+  driveAlongXWithAvoidance(drive, 3.70f, 1.40f, 1);
+  drive.stop();
 }
 
 #endif
