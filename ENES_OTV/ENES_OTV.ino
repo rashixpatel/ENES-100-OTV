@@ -39,12 +39,12 @@ void setup() {
   ultrasonic.begin();
   beginVision();
 
-  //alignMission(drive);
-  //reachMission(drive, limitSwitch);
+  alignMission(drive);
+  reachMission(drive, limitSwitch);
   //probeAndSense();
-  //navigateObstacle1();
-  //navigateObstacle2();
-  //navigateToEnd();
+  navigateObstacle1();
+  navigateObstacle2();
+  navigateToEnd();
 
 
   

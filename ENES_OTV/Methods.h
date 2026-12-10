@@ -34,37 +34,21 @@ float wrapAngleError(float error) {
 
 // Turns in place to targetTheta using proportional speed + minimum breakaway floor
 void turnToAngle(MecanumDrive &drive, float targetTheta, unsigned long timeoutMs = 12000) {
-  const float threshold = 0.12f;
+  const float threshold = 0.10f;
   unsigned long startTime = millis();
-  unsigned long lastPrint = 0;
 
   while ((millis() - startTime) < timeoutMs) {
-    float currentTheta = getCurrentTheta();
-    float errorTheta = wrapAngleError(targetTheta - currentTheta);
-
+    float errorTheta = wrapAngleError(targetTheta - getCurrentTheta());
     if (fabsf(errorTheta) < threshold) {
       break;
     }
 
-    // Gentler gain + lower floor to reduce overshoot/hunting
-    float turnCmd = constrain(errorTheta * 0.28f, -0.32f, 0.32f);
-    if (turnCmd > 0.0f && turnCmd < 0.14f) turnCmd = 0.14f;
-    if (turnCmd < 0.0f && turnCmd > -0.14f) turnCmd = -0.14f;
+    // Negated sign so positive errorTheta turns toward targetTheta
+    float turnCmd = constrain(-errorTheta * 0.35f, -0.35f, 0.35f);
+    if (turnCmd > 0.0f && turnCmd < 0.16f) turnCmd = 0.16f;
+    if (turnCmd < 0.0f && turnCmd > -0.16f) turnCmd = -0.16f;
 
     drive.move(0.0f, 0.0f, turnCmd);
-
-    if (millis() - lastPrint >= 200) {
-      lastPrint = millis();
-      Serial.print("theta=");
-      Serial.print(currentTheta, 2);
-      Serial.print(" target=");
-      Serial.print(targetTheta, 2);
-      Serial.print(" err=");
-      Serial.print(errorTheta, 2);
-      Serial.print(" cmd=");
-      Serial.println(turnCmd, 2);
-    }
-
     delay(25);
   }
 
@@ -84,18 +68,19 @@ void alignMission(MecanumDrive &drive, unsigned long timeoutMs = 15000) {
   float targetTheta = 0.0f;
   if (currentY < 1.0f) {
     Enes100.println("bottom");
-    targetTheta = -1.5707963f; // Face +Y (up toward top)
+    targetTheta = -1.5707963f; // Face -Y (down toward bottom)
   } else {
     Enes100.println("top");
-    targetTheta = 1.5707963f; // Face -Y (down toward bottom)
+    targetTheta = 1.5707963f; // Face +Y (up toward top)
   }
 
   turnToAngle(drive, targetTheta, timeoutMs);
 }
 
 void reachMission(MecanumDrive &drive, LimitSwitch &limitswitch, unsigned long timeoutMs = 15000) {
+  unsigned long startTime = millis();
 
-  while (!limitswitch.pressed()) {
+  while (!limitswitch.pressed() && (millis() - startTime) < timeoutMs) {
     drive.move(0.0f, 0.4f, 0.0f);
     delay(20);
   }
@@ -223,7 +208,7 @@ void driveAlongXWithAvoidance(MecanumDrive &drive, float targetX, float targetY,
     }
 
     float errorY = targetY - getCurrentY();
-    float steer = constrain(errorY * 0.35f, -0.15f, 0.15f);
+    float steer = constrain(-errorY * 0.35f, -0.15f, 0.15f);
     if (travelDirection < 0) steer = -steer;
 
     drive.move(0.0f, 0.30f, steer);
@@ -234,8 +219,20 @@ void driveAlongXWithAvoidance(MecanumDrive &drive, float targetX, float targetY,
 }
 
 void navigateObstacle1() {
+  // Back away from the mission site before turning toward the obstacle lane
+  unsigned long backupStart = millis();
+  while ((millis() - backupStart) < 1000) {
+    drive.move(0.0f, -0.25f, 0.0f);
+    delay(50);
+  }
+  drive.stop();
+  delay(150);
+
   float currentY = getCurrentY();
   int dir = (getCurrentX() < 2.0f) ? 1 : -1;
+  float heading = (dir > 0) ? 0.0f : 3.14159265f;
+
+  turnToAngle(drive, heading);
   driveAlongXWithAvoidance(drive, 1.50f, currentY, dir);
 }
 
